@@ -192,6 +192,9 @@ export function RepairManagement() {
       setRepairs(data.items || [])
       setPagination(data.pagination || { page: 1, limit: 15, total: 0, totalPages: 1 })
       setMetrics(data.metrics || {})
+      window.dispatchEvent(
+        new CustomEvent('nexapos:repairs-updated', { detail: data.metrics || {} })
+      )
     } catch (err) {
       console.error('Failed to load repairs:', err)
     } finally {

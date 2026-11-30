@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState, useCallback } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
+import { repairsAPI } from '@/services/api'
 import { cn } from '@/utils/cn'
 
 export const NAVIGATION_GROUPS = [
@@ -125,7 +126,6 @@ export const NAVIGATION_GROUPS = [
         name: 'Repair Management',
         path: '/repair-management',
         icon: Wrench,
-        badge: '4 Due',
         badgeColor: 'bg-amber-500',
         allowedRoles: ['SUPER_ADMIN', 'MANAGER', 'TECHNICIAN'],
       },
@@ -187,6 +187,12 @@ export const NAVIGATION_GROUPS = [
   },
 ]
 
+const computeDueRepairsCount = (metrics = {}) =>
+  (metrics.received || 0) +
+  (metrics.diagnosing || 0) +
+  (metrics.waitingForParts || 0) +
+  (metrics.repairing || 0)
+
 export function Sidebar({
   isCollapsed,
   onToggleCollapse,
@@ -195,6 +201,44 @@ export function Sidebar({
 }) {
   const location = useLocation()
   const { user } = useAuthStore()
+  const [dueRepairsCount, setDueRepairsCount] = useState(0)
+
+  const canViewRepairs =
+    Boolean(user) && ['SUPER_ADMIN', 'MANAGER', 'TECHNICIAN'].includes(user.role)
+
+  const fetchDueRepairsCount = useCallback(async () => {
+    if (!canViewRepairs) {
+      setDueRepairsCount(0)
+      return
+    }
+    try {
+      const res = await repairsAPI.list({ limit: 1 })
+      const metrics = res.data?.data?.metrics
+      setDueRepairsCount(computeDueRepairsCount(metrics))
+    } catch {
+      // Keep current count on transient errors
+    }
+  }, [canViewRepairs])
+
+  useEffect(() => {
+    fetchDueRepairsCount()
+    if (!canViewRepairs) return undefined
+
+    const interval = setInterval(fetchDueRepairsCount, 45000)
+    const handleRepairsUpdated = (event) => {
+      if (event?.detail) {
+        setDueRepairsCount(computeDueRepairsCount(event.detail))
+      } else {
+        fetchDueRepairsCount()
+      }
+    }
+
+    window.addEventListener('nexapos:repairs-updated', handleRepairsUpdated)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('nexapos:repairs-updated', handleRepairsUpdated)
+    }
+  }, [canViewRepairs, fetchDueRepairsCount])
 
   // Filter groups and items based on active user role
   const filteredGroups = NAVIGATION_GROUPS.map((group) => {
@@ -271,6 +315,12 @@ export function Sidebar({
                   item.path === '/'
                     ? location.pathname === '/'
                     : location.pathname.startsWith(item.path)
+                const badgeText =
+                  item.path === '/repair-management'
+                    ? dueRepairsCount > 0
+                      ? `${dueRepairsCount} Due`
+                      : null
+                    : item.badge
 
                 return (
                   <NavLink
@@ -311,7 +361,7 @@ export function Sidebar({
                       <span className="truncate flex-1">{item.name}</span>
                     )}
 
-                    {(!isCollapsed || isMobileOpen) && item.badge && (
+                    {(!isCollapsed || isMobileOpen) && badgeText && (
                       <span
                         className={cn(
                           'px-1.5 py-0.5 text-[10px] font-bold rounded-full',
@@ -322,7 +372,7 @@ export function Sidebar({
                             : 'bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300'
                         )}
                       >
-                        {item.badge}
+                        {badgeText}
                       </span>
                     )}
                   </NavLink>

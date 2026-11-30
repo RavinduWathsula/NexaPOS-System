@@ -203,6 +203,9 @@ export function WarrantyManagement() {
         estimatedCost: 0,
       })
       setReviewModalOpen(false)
+      if (reviewStatus === 'APPROVED' && createRepairJob) {
+        window.dispatchEvent(new CustomEvent('nexapos:repairs-updated'))
+      }
       if (detailsModalOpen && selectedWarranty) {
         handleViewDetails(selectedWarranty.id)
       }
