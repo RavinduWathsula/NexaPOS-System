@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   Smartphone,
@@ -24,6 +24,7 @@ import {
   Zap,
   ChevronLeft,
   ChevronRight,
+  LogOut,
   X,
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
@@ -200,8 +201,17 @@ export function Sidebar({
   onCloseMobile,
 }) {
   const location = useLocation()
-  const { user } = useAuthStore()
+  const navigate = useNavigate()
+  const { user, logout } = useAuthStore()
   const [dueRepairsCount, setDueRepairsCount] = useState(0)
+
+  const handleLogout = async () => {
+    if (isMobileOpen && onCloseMobile) {
+      onCloseMobile()
+    }
+    await logout()
+    navigate('/login')
+  }
 
   const canViewRepairs =
     Boolean(user) && ['SUPER_ADMIN', 'MANAGER', 'TECHNICIAN'].includes(user.role)
@@ -380,6 +390,22 @@ export function Sidebar({
               })}
             </div>
           ))}
+        </div>
+
+        {/* Logout Action (All Portals) */}
+        <div className="px-3 py-2 border-t border-slate-100 dark:border-dark-border">
+          <button
+            type="button"
+            onClick={handleLogout}
+            title={isCollapsed && !isMobileOpen ? 'Log Out' : undefined}
+            className={cn(
+              'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors',
+              isCollapsed && !isMobileOpen && 'justify-center px-0'
+            )}
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {(!isCollapsed || isMobileOpen) && <span>Log Out</span>}
+          </button>
         </div>
 
         {/* Footer Collapse Toggle (Desktop) */}
