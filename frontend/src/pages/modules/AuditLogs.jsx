@@ -1,15 +1,8 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import {
   ShieldAlert,
   Search,
   RefreshCw,
-  Filter,
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  User,
-  Clock,
-  Laptop,
   Activity,
   FileText,
   Copy,
@@ -20,7 +13,7 @@ import {
   Calendar,
   Lock,
 } from 'lucide-react'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card'
+import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
@@ -32,16 +25,93 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { auditAPI } from '@/services/api'
 import { cn } from '@/utils/cn'
 
-const ACTION_COLORS = {
-  LOGIN_SUCCESS: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
-  LOGIN_FAILED: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800',
-  CREATE_SALE: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800',
-  CREATE_RETURN: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
-  APPROVE_RETURN: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800',
-  REJECT_RETURN: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800',
-  STOCK_ADJUSTMENT: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800',
-  PRODUCT_UPDATE: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800',
-  DEVICE_REGISTRATION: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800',
+const DEFAULT_ACTIONS = [
+  'LOGIN_SUCCESS',
+  'LOGIN_FAILED',
+  'CREATE_SALE',
+  'CREATE_RETURN',
+  'APPROVE_RETURN',
+  'REJECT_RETURN',
+  'CREATE_REPAIR_TICKET',
+  'UPDATE_REPAIR_STATUS',
+  'COMPLETE_REPAIR',
+  'RECORD_EXPENSE',
+  'OPEN_CASH_SESSION',
+  'CLOSE_CASH_SESSION',
+  'STOCK_ADJUSTMENT',
+  'PRODUCT_UPDATE',
+]
+
+const ENTITY_OPTIONS = [
+  { value: 'User', label: 'User / Auth' },
+  { value: 'Sale', label: 'Sale / Invoice' },
+  { value: 'Return', label: 'Return / RMA' },
+  { value: 'RepairJob', label: 'Repair Job' },
+  { value: 'Expense', label: 'Expense' },
+  { value: 'CashSession', label: 'Cash Session' },
+  { value: 'Inventory', label: 'Inventory / Stock' },
+  { value: 'Product', label: 'Product' },
+  { value: 'Device', label: 'Device / IMEI' },
+  { value: 'Warranty', label: 'Warranty' },
+]
+
+function getActionDotClass(action = '') {
+  const upper = action.toUpperCase()
+  if (
+    upper.includes('FAILED') ||
+    upper.includes('REJECT') ||
+    upper.includes('DELETE') ||
+    upper.includes('VOID') ||
+    upper.includes('ERROR')
+  ) {
+    return 'bg-rose-500'
+  }
+  if (
+    upper.includes('SUCCESS') ||
+    upper.includes('APPROVE') ||
+    upper.includes('COMPLETE')
+  ) {
+    return 'bg-emerald-600'
+  }
+  return 'bg-slate-400 dark:bg-slate-500'
+}
+
+function parseDetails(rawDetails) {
+  if (!rawDetails) return null
+  if (typeof rawDetails === 'object') return rawDetails
+  try {
+    return JSON.parse(rawDetails)
+  } catch {
+    return String(rawDetails)
+  }
+}
+
+function formatDetailKey(key) {
+  return String(key)
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function formatDetailValue(value) {
+  if (value === null || value === undefined || value === '') return '—'
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
+function formatDetailsSummary(parsed) {
+  if (!parsed) return 'No additional details'
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return String(parsed)
+  }
+  const entries = Object.entries(parsed).filter(
+    ([, value]) => value !== null && value !== undefined && value !== ''
+  )
+  if (entries.length === 0) return 'No additional details'
+  return entries
+    .map(([key, value]) => `${formatDetailKey(key)}: ${formatDetailValue(value)}`)
+    .join(' · ')
 }
 
 export function AuditLogs() {
@@ -55,6 +125,7 @@ export function AuditLogs() {
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 })
   const [distinctActions, setDistinctActions] = useState([])
+  const [distinctEntities, setDistinctEntities] = useState([])
 
   // Modal inspect state
   const [selectedLog, setSelectedLog] = useState(null)
@@ -68,50 +139,71 @@ export function AuditLogs() {
     salesEvents: 0,
   })
 
-  const fetchLogs = async () => {
-    try {
-      setLoading(true)
-      const res = await auditAPI.list({
-        page,
-        limit: 20,
-        search: search.trim() || undefined,
-        action: actionFilter !== 'ALL' ? actionFilter : undefined,
-        entity: entityFilter !== 'ALL' ? entityFilter : undefined,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-      })
+  const fetchLogs = useCallback(
+    async (overrides = {}) => {
+      const targetPage = overrides.page ?? page
+      const targetSearch = overrides.search !== undefined ? overrides.search : search
+      const targetAction = overrides.actionFilter ?? actionFilter
+      const targetEntity = overrides.entityFilter ?? entityFilter
+      const targetStart = overrides.startDate !== undefined ? overrides.startDate : startDate
+      const targetEnd = overrides.endDate !== undefined ? overrides.endDate : endDate
 
-      const data = res.data?.data || {}
-      const items = data.items || []
-      setLogs(items)
-      setPagination(data.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 })
-      if (data.distinctActions) {
-        setDistinctActions(data.distinctActions)
+      try {
+        setLoading(true)
+        const res = await auditAPI.list({
+          page: targetPage,
+          limit: 20,
+          search: targetSearch.trim() || undefined,
+          action: targetAction !== 'ALL' ? targetAction : undefined,
+          entity: targetEntity !== 'ALL' ? targetEntity : undefined,
+          startDate: targetStart || undefined,
+          endDate: targetEnd || undefined,
+        })
+
+        const data = res.data?.data || {}
+        const items = data.items || []
+        setLogs(items)
+        setPagination(data.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 })
+        if (data.distinctActions) {
+          setDistinctActions(data.distinctActions)
+        }
+        if (data.distinctEntities) {
+          setDistinctEntities(data.distinctEntities)
+        }
+
+        if (data.summary) {
+          setStats({
+            total: data.summary.total ?? data.pagination?.total ?? items.length,
+            authEvents: data.summary.authEvents ?? 0,
+            returnsEvents: data.summary.returnsEvents ?? 0,
+            salesEvents: data.summary.salesEvents ?? 0,
+          })
+        } else {
+          const authCount = items.filter(
+            (l) => l.action === 'LOGIN_SUCCESS' || l.action === 'LOGIN_FAILED'
+          ).length
+          const returnsCount = items.filter(
+            (l) => l.action?.includes('RETURN') || l.entity?.toUpperCase() === 'RETURN'
+          ).length
+          const salesCount = items.filter(
+            (l) => l.action?.includes('SALE') || l.entity?.toUpperCase() === 'SALE'
+          ).length
+
+          setStats({
+            total: data.pagination?.total || items.length,
+            authEvents: authCount,
+            returnsEvents: returnsCount,
+            salesEvents: salesCount,
+          })
+        }
+      } catch (err) {
+        console.error('Failed to load audit logs:', err)
+      } finally {
+        setLoading(false)
       }
-
-      // Compute stats from available counts or current window
-      const authCount = items.filter(
-        (l) => l.action === 'LOGIN_SUCCESS' || l.action === 'LOGIN_FAILED'
-      ).length
-      const returnsCount = items.filter(
-        (l) => l.action?.includes('RETURN') || l.entity === 'RETURN'
-      ).length
-      const salesCount = items.filter(
-        (l) => l.action?.includes('SALE') || l.entity === 'SALE'
-      ).length
-
-      setStats({
-        total: data.pagination?.total || items.length,
-        authEvents: authCount,
-        returnsEvents: returnsCount,
-        salesEvents: salesCount,
-      })
-    } catch (err) {
-      console.error('Failed to load audit logs:', err)
-    } finally {
-      setLoading(false)
-    }
-  }
+    },
+    [page, search, actionFilter, entityFilter, startDate, endDate]
+  )
 
   useEffect(() => {
     fetchLogs()
@@ -119,19 +211,44 @@ export function AuditLogs() {
 
   const handleSearchSubmit = (e) => {
     e.preventDefault()
+    if (page !== 1) {
+      setPage(1)
+    } else {
+      fetchLogs({ page: 1 })
+    }
+  }
+
+  const handleClearFilters = () => {
+    const hadOnlySearch =
+      search !== '' &&
+      actionFilter === 'ALL' &&
+      entityFilter === 'ALL' &&
+      startDate === '' &&
+      endDate === '' &&
+      page === 1
+
+    setSearch('')
+    setActionFilter('ALL')
+    setEntityFilter('ALL')
+    setStartDate('')
+    setEndDate('')
     setPage(1)
-    fetchLogs()
+
+    if (hadOnlySearch) {
+      fetchLogs({
+        page: 1,
+        search: '',
+        actionFilter: 'ALL',
+        entityFilter: 'ALL',
+        startDate: '',
+        endDate: '',
+      })
+    }
   }
 
   const handleCopyJson = () => {
     if (!selectedLog) return
-    const details = (() => {
-      try {
-        return JSON.parse(selectedLog.details || '{}')
-      } catch {
-        return selectedLog.details
-      }
-    })()
+    const details = parseDetails(selectedLog.details) ?? {}
     const content = JSON.stringify(
       {
         id: selectedLog.id,
@@ -152,81 +269,97 @@ export function AuditLogs() {
     setTimeout(() => setCopied(false), 2000)
   }
 
+  const mergedActions = Array.from(new Set([...DEFAULT_ACTIONS, ...distinctActions]))
+  const knownEntityValues = new Set(ENTITY_OPTIONS.map((o) => o.value))
+  const extraEntities = distinctEntities.filter((e) => !knownEntityValues.has(e))
+
+  const selectedParsedDetails = selectedLog ? parseDetails(selectedLog.details) : null
+  const selectedDetailEntries =
+    selectedParsedDetails &&
+    typeof selectedParsedDetails === 'object' &&
+    !Array.isArray(selectedParsedDetails)
+      ? Object.entries(selectedParsedDetails)
+      : []
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              System Audit Logs & Security
+              Audit Logs & Security
             </h1>
-            <Badge variant="outline" className="border-indigo-300 text-indigo-700 dark:text-indigo-400 bg-indigo-50/50 dark:bg-indigo-950/20">
+            <Badge
+              variant="default"
+              size="sm"
+              className="bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+            >
               Immutable Trail
             </Badge>
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Real-time security auditing, transaction histories, authentication traces, and stock controls.
+            Security auditing, authentication traces, transaction histories, and operational controls.
           </p>
         </div>
-        <Button variant="outline" onClick={fetchLogs} isLoading={loading}>
+        <Button variant="outline" onClick={() => fetchLogs()} isLoading={loading}>
           <RefreshCw className={cn('w-4 h-4 mr-2', loading && 'animate-spin')} />
-          Refresh Stream
+          Refresh
         </Button>
       </div>
 
-      {/* KPI Stats Cards */}
+      {/* KPI Stats Cards - clean neutral admin style */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-4 bg-gradient-to-br from-indigo-50 to-white dark:from-indigo-950/20 dark:to-dark-card border-indigo-100 dark:border-indigo-900/30">
+        <Card className="p-4 bg-white dark:bg-dark-card border-slate-200 dark:border-dark-border">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Total Logged Events
             </span>
-            <Activity className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            <Activity className="w-4 h-4 text-slate-400 dark:text-slate-500" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-2">
-            {pagination.total.toLocaleString()}
+          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums">
+            {stats.total.toLocaleString()}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Permanent audit records</p>
         </Card>
 
-        <Card className="p-4 bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-950/20 dark:to-dark-card border-emerald-100 dark:border-emerald-900/30">
+        <Card className="p-4 bg-white dark:bg-dark-card border-slate-200 dark:border-dark-border">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Authentication Traces
             </span>
-            <Lock className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-2">
-            {stats.authEvents}
+          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums">
+            {stats.authEvents.toLocaleString()}
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Logins & rate limit defenses</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Logins & access attempts</p>
         </Card>
 
-        <Card className="p-4 bg-gradient-to-br from-amber-50 to-white dark:from-amber-950/20 dark:to-dark-card border-amber-100 dark:border-amber-900/30">
+        <Card className="p-4 bg-white dark:bg-dark-card border-slate-200 dark:border-dark-border">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Returns & RMA Trail
             </span>
-            <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+            <ShieldAlert className="w-4 h-4 text-slate-400 dark:text-slate-500" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-2">
-            {stats.returnsEvents}
+          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums">
+            {stats.returnsEvents.toLocaleString()}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Returns, approvals, rejects</p>
         </Card>
 
-        <Card className="p-4 bg-gradient-to-br from-blue-50 to-white dark:from-blue-950/20 dark:to-dark-card border-blue-100 dark:border-blue-900/30">
+        <Card className="p-4 bg-white dark:bg-dark-card border-slate-200 dark:border-dark-border">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Sales & Billing
             </span>
-            <FileText className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <FileText className="w-4 h-4 text-slate-400 dark:text-slate-500" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-2">
-            {stats.salesEvents}
+          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2 tabular-nums">
+            {stats.salesEvents.toLocaleString()}
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Invoices, payments & voids</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Invoices, payments & dispatches</p>
         </Card>
       </div>
 
@@ -238,7 +371,7 @@ export function AuditLogs() {
             <div className="lg:col-span-2 relative">
               <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
               <Input
-                placeholder="Search user, IP, action, entity, details..."
+                placeholder="Search user, email, action, entity, details..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="pl-9"
@@ -255,33 +388,11 @@ export function AuditLogs() {
                 }}
               >
                 <option value="ALL">All Actions</option>
-                <option value="LOGIN_SUCCESS">LOGIN_SUCCESS</option>
-                <option value="LOGIN_FAILED">LOGIN_FAILED</option>
-                <option value="CREATE_SALE">CREATE_SALE</option>
-                <option value="CREATE_RETURN">CREATE_RETURN</option>
-                <option value="APPROVE_RETURN">APPROVE_RETURN</option>
-                <option value="REJECT_RETURN">REJECT_RETURN</option>
-                <option value="STOCK_ADJUSTMENT">STOCK_ADJUSTMENT</option>
-                <option value="PRODUCT_UPDATE">PRODUCT_UPDATE</option>
-                {distinctActions
-                  .filter(
-                    (a) =>
-                      ![
-                        'LOGIN_SUCCESS',
-                        'LOGIN_FAILED',
-                        'CREATE_SALE',
-                        'CREATE_RETURN',
-                        'APPROVE_RETURN',
-                        'REJECT_RETURN',
-                        'STOCK_ADJUSTMENT',
-                        'PRODUCT_UPDATE',
-                      ].includes(a)
-                  )
-                  .map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
+                {mergedActions.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
               </Select>
             </div>
 
@@ -295,42 +406,37 @@ export function AuditLogs() {
                 }}
               >
                 <option value="ALL">All Entities</option>
-                <option value="USER">User / Auth</option>
-                <option value="SALE">Sale / Invoice</option>
-                <option value="RETURN">Return / RMA</option>
-                <option value="INVENTORY">Inventory / Stock</option>
-                <option value="PRODUCT">Product</option>
-                <option value="DEVICE">Device / IMEI</option>
-                <option value="WARRANTY">Warranty</option>
-                <option value="REPAIR">Repair</option>
+                {ENTITY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+                {extraEntities.map((entity) => (
+                  <option key={entity} value={entity}>
+                    {entity}
+                  </option>
+                ))}
               </Select>
             </div>
 
             {/* Submit / Clear */}
             <div className="flex gap-2">
-              <Button type="submit" variant="primary" className="flex-1">
+              <Button
+                type="submit"
+                variant="secondary"
+                className="flex-1 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900"
+              >
                 Filter
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setSearch('')
-                  setActionFilter('ALL')
-                  setEntityFilter('ALL')
-                  setStartDate('')
-                  setEndDate('')
-                  setPage(1)
-                }}
-              >
+              <Button type="button" variant="outline" onClick={handleClearFilters}>
                 Clear
               </Button>
             </div>
           </div>
 
           {/* Date range row */}
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100 dark:border-dark-border text-xs text-slate-500">
-            <span className="flex items-center gap-1 font-medium">
+          <div className="flex flex-wrap items-center gap-3 pt-2.5 border-t border-slate-100 dark:border-dark-border text-xs text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1.5 font-medium">
               <Calendar className="w-3.5 h-3.5" /> Date Range:
             </span>
             <div className="flex items-center gap-2">
@@ -360,33 +466,33 @@ export function AuditLogs() {
 
       {/* Logs Table */}
       <Card className="border-slate-200 dark:border-dark-border overflow-hidden">
-        <Table>
+        <Table className="min-w-[820px] lg:min-w-0 lg:table-fixed">
           <TableHeader>
-            <TableRow>
-              <TableHead className="w-44">Timestamp</TableHead>
-              <TableHead className="w-48">Action</TableHead>
-              <TableHead className="w-32">Entity</TableHead>
-              <TableHead className="w-56">Performed By</TableHead>
-              <TableHead className="w-36">IP Address</TableHead>
-              <TableHead>Activity Details</TableHead>
-              <TableHead className="text-right w-20">Inspect</TableHead>
+            <TableRow className="hover:bg-transparent dark:hover:bg-transparent">
+              <TableHead className="px-3 py-3 lg:w-[112px]">Timestamp</TableHead>
+              <TableHead className="px-3 py-3 lg:w-[164px]">Action</TableHead>
+              <TableHead className="px-3 py-3 lg:w-[104px]">Entity</TableHead>
+              <TableHead className="px-3 py-3 lg:w-[172px]">Performed By</TableHead>
+              <TableHead className="px-3 py-3 lg:w-[88px]">IP</TableHead>
+              <TableHead className="px-3 py-3">Activity Details</TableHead>
+              <TableHead className="px-3 py-3 text-right lg:w-[76px]">Inspect</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
-              Array.from({ length: 10 }).map((_, i) => (
+              Array.from({ length: 8 }).map((_, i) => (
                 <TableRow key={i}>
-                  <TableCell><Skeleton className="h-4 w-32" /></TableCell>
-                  <TableCell><Skeleton className="h-5 w-28" /></TableCell>
-                  <TableCell><Skeleton className="h-4 w-20" /></TableCell>
-                  <TableCell><Skeleton className="h-4 w-36" /></TableCell>
-                  <TableCell><Skeleton className="h-4 w-24" /></TableCell>
-                  <TableCell><Skeleton className="h-4 w-full" /></TableCell>
-                  <TableCell className="text-right"><Skeleton className="h-8 w-8 ml-auto" /></TableCell>
+                  <TableCell className="px-3 py-3"><Skeleton className="h-4 w-20" /></TableCell>
+                  <TableCell className="px-3 py-3"><Skeleton className="h-5 w-28" /></TableCell>
+                  <TableCell className="px-3 py-3"><Skeleton className="h-4 w-16" /></TableCell>
+                  <TableCell className="px-3 py-3"><Skeleton className="h-4 w-28" /></TableCell>
+                  <TableCell className="px-3 py-3"><Skeleton className="h-4 w-14" /></TableCell>
+                  <TableCell className="px-3 py-3"><Skeleton className="h-4 w-full" /></TableCell>
+                  <TableCell className="px-3 py-3 text-right"><Skeleton className="h-7 w-7 ml-auto" /></TableCell>
                 </TableRow>
               ))
             ) : logs.length === 0 ? (
-              <TableRow>
+              <TableRow className="hover:bg-transparent dark:hover:bg-transparent">
                 <TableCell colSpan={7} className="h-64 text-center">
                   <EmptyState
                     icon={ShieldAlert}
@@ -397,57 +503,69 @@ export function AuditLogs() {
               </TableRow>
             ) : (
               logs.map((log) => {
-                const actionClass = ACTION_COLORS[log.action] || 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300'
-                const parsedDetails = (() => {
-                  try {
-                    return JSON.parse(log.details || '{}')
-                  } catch {
-                    return log.details || ''
-                  }
-                })()
+                const parsedDetails = parseDetails(log.details)
+                const summaryText = formatDetailsSummary(parsedDetails)
+                const dotClass = getActionDotClass(log.action)
 
                 return (
-                  <TableRow key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-dark-hover/40 transition-colors">
+                  <TableRow
+                    key={log.id}
+                    clickable
+                    onClick={() => setSelectedLog(log)}
+                    className="hover:bg-slate-50/80 dark:hover:bg-dark-hover/40 transition-colors"
+                  >
                     {/* Timestamp */}
-                    <TableCell className="text-xs text-slate-600 dark:text-slate-300 font-mono whitespace-nowrap">
+                    <TableCell className="px-3 py-3 text-xs text-slate-600 dark:text-slate-300 font-mono whitespace-nowrap">
                       <div>{new Date(log.createdAt).toLocaleDateString()}</div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] text-slate-400 dark:text-slate-500">
                         {new Date(log.createdAt).toLocaleTimeString()}
                       </div>
                     </TableCell>
 
-                    {/* Action */}
-                    <TableCell>
-                      <span className={cn('inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold tracking-wide border', actionClass)}>
-                        {log.action}
+                    {/* Action - restrained neutral pill with small status dot */}
+                    <TableCell className="px-3 py-3">
+                      <span
+                        className="inline-flex items-center gap-1.5 max-w-full px-2 py-0.5 rounded-md text-[11px] font-medium tracking-tight border bg-slate-100/90 text-slate-700 border-slate-200 dark:bg-slate-800/80 dark:text-slate-200 dark:border-slate-700"
+                        title={log.action}
+                      >
+                        <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', dotClass)} />
+                        <span className="truncate">{log.action}</span>
                       </span>
                     </TableCell>
 
                     {/* Entity */}
-                    <TableCell>
-                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <TableCell className="px-3 py-3 min-w-0">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                         {log.entity || '—'}
                       </div>
                       {log.entityId && (
-                        <div className="text-[11px] font-mono text-slate-400 truncate max-w-[120px]" title={log.entityId}>
+                        <div
+                          className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate"
+                          title={log.entityId}
+                        >
                           {log.entityId}
                         </div>
                       )}
                     </TableCell>
 
                     {/* Performed By */}
-                    <TableCell>
+                    <TableCell className="px-3 py-3 min-w-0">
                       {log.performedBy ? (
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                             {log.performedBy.name}
                           </div>
-                          <div className="text-[11px] text-slate-400 truncate max-w-[160px]" title={log.performedBy.email}>
+                          <div
+                            className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+                            title={log.performedBy.email}
+                          >
                             {log.performedBy.email}
                           </div>
-                          <div className="text-[10px] text-indigo-500 font-mono font-medium">
-                            {log.performedBy.role?.name || ''}
-                          </div>
+                          {log.performedBy.role?.name && (
+                            <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono uppercase tracking-wider truncate">
+                              {log.performedBy.role.name}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <span className="text-xs text-slate-400 italic">System / Anonymous</span>
@@ -455,29 +573,37 @@ export function AuditLogs() {
                     </TableCell>
 
                     {/* IP Address */}
-                    <TableCell className="text-xs font-mono text-slate-500">
+                    <TableCell
+                      className="px-3 py-3 text-xs font-mono text-slate-500 dark:text-slate-400 truncate"
+                      title={log.ipAddress || '127.0.0.1'}
+                    >
                       {log.ipAddress || '127.0.0.1'}
                     </TableCell>
 
-                    {/* Details Snippet */}
-                    <TableCell className="max-w-md">
-                      <div className="text-xs text-slate-600 dark:text-slate-300 truncate font-mono bg-slate-50 dark:bg-dark-bg px-2 py-1 rounded border border-slate-100 dark:border-dark-border">
-                        {typeof parsedDetails === 'object'
-                          ? JSON.stringify(parsedDetails)
-                          : String(parsedDetails)}
+                    {/* Details Summary */}
+                    <TableCell className="px-3 py-3 min-w-0">
+                      <div
+                        className="text-xs text-slate-600 dark:text-slate-300 truncate bg-slate-50 dark:bg-dark-bg px-2.5 py-1.5 rounded-md border border-slate-200/70 dark:border-dark-border"
+                        title={summaryText}
+                      >
+                        {summaryText}
                       </div>
                     </TableCell>
 
                     {/* Inspect Button */}
-                    <TableCell className="text-right">
+                    <TableCell className="px-3 py-3 text-right">
                       <Button
                         variant="ghost"
-                        size="sm"
-                        onClick={() => setSelectedLog(log)}
-                        className="h-8 w-8 p-0"
-                        title="View Full JSON Log"
+                        size="icon-sm"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedLog(log)
+                        }}
+                        className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                        title="Inspect Audit Record"
+                        aria-label={`Inspect audit record ${log.id}`}
                       >
-                        <Eye className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                        <Eye className="w-4 h-4" />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -490,7 +616,7 @@ export function AuditLogs() {
         {/* Pagination Bar */}
         {pagination.totalPages > 1 && (
           <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 dark:border-dark-border bg-slate-50/50 dark:bg-dark-card/50">
-            <span className="text-xs text-slate-500">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
               Showing page {pagination.page} of {pagination.totalPages} ({pagination.total} events)
             </span>
             <div className="flex items-center gap-1">
@@ -520,42 +646,77 @@ export function AuditLogs() {
         <Modal
           isOpen={!!selectedLog}
           onClose={() => setSelectedLog(null)}
-          title={`Audit Record #${selectedLog.id}`}
+          title="Audit Record Details"
+          description={`Event ID: ${selectedLog.id}`}
+          maxWidth="lg"
         >
           <div className="space-y-4">
             {/* Header info */}
-            <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 dark:bg-dark-bg rounded-lg border border-slate-200 dark:border-dark-border text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-slate-50 dark:bg-dark-bg rounded-xl border border-slate-200 dark:border-dark-border text-xs">
               <div>
-                <span className="text-slate-400 block">Action</span>
-                <span className="font-bold text-slate-900 dark:text-white">{selectedLog.action}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Entity</span>
-                <span className="font-bold text-slate-900 dark:text-white">
-                  {selectedLog.entity} {selectedLog.entityId ? `(#${selectedLog.entityId})` : ''}
+                <span className="text-slate-400 dark:text-slate-500 block mb-0.5">Action</span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                  <span className={cn('w-1.5 h-1.5 rounded-full', getActionDotClass(selectedLog.action))} />
+                  {selectedLog.action}
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block">Actor</span>
+                <span className="text-slate-400 dark:text-slate-500 block mb-0.5">Entity</span>
+                <span className="font-semibold text-slate-900 dark:text-white break-all">
+                  {selectedLog.entity}
+                  {selectedLog.entityId ? ` (${selectedLog.entityId})` : ''}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 dark:text-slate-500 block mb-0.5">Performed By</span>
                 <span className="font-medium text-slate-800 dark:text-slate-200">
                   {selectedLog.performedBy
-                    ? `${selectedLog.performedBy.name} (${selectedLog.performedBy.role?.name || ''})`
-                    : 'System / Guest'}
+                    ? `${selectedLog.performedBy.name} · ${selectedLog.performedBy.role?.name || ''}`
+                    : 'System / Anonymous'}
                 </span>
+                {selectedLog.performedBy?.email && (
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {selectedLog.performedBy.email}
+                  </span>
+                )}
               </div>
               <div>
-                <span className="text-slate-400 block">Timestamp</span>
+                <span className="text-slate-400 dark:text-slate-500 block mb-0.5">Timestamp</span>
                 <span className="font-mono text-slate-800 dark:text-slate-200">
                   {new Date(selectedLog.createdAt).toLocaleString()}
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block">IP Address</span>
+                <span className="text-slate-400 dark:text-slate-500 block mb-0.5">IP Address</span>
                 <span className="font-mono text-slate-800 dark:text-slate-200">
                   {selectedLog.ipAddress || '127.0.0.1'}
                 </span>
               </div>
             </div>
+
+            {/* Structured Activity Fields */}
+            {selectedDetailEntries.length > 0 && (
+              <div>
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Activity Summary
+                </span>
+                <div className="divide-y divide-slate-100 dark:divide-dark-border rounded-xl border border-slate-200 dark:border-dark-border bg-white dark:bg-dark-card">
+                  {selectedDetailEntries.map(([key, value]) => (
+                    <div
+                      key={key}
+                      className="flex items-start justify-between gap-4 px-3.5 py-2 text-xs"
+                    >
+                      <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
+                        {formatDetailKey(key)}
+                      </span>
+                      <span className="text-slate-900 dark:text-slate-100 font-mono text-right break-all">
+                        {formatDetailValue(value)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* JSON Code Viewer */}
             <div>
@@ -567,11 +728,11 @@ export function AuditLogs() {
                   variant="outline"
                   size="sm"
                   onClick={handleCopyJson}
-                  className="h-7 text-xs px-2"
+                  className="h-7 text-xs px-2.5"
                 >
                   {copied ? (
                     <>
-                      <Check className="w-3.5 h-3.5 mr-1 text-emerald-500" /> Copied
+                      <Check className="w-3.5 h-3.5 mr-1 text-slate-600 dark:text-slate-300" /> Copied
                     </>
                   ) : (
                     <>
@@ -580,15 +741,12 @@ export function AuditLogs() {
                   )}
                 </Button>
               </div>
-              <pre className="p-3 bg-slate-900 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto max-h-80 select-text">
-                {(() => {
-                  try {
-                    const parsed = JSON.parse(selectedLog.details || '{}')
-                    return JSON.stringify(parsed, null, 2)
-                  } catch {
-                    return selectedLog.details || '{}'
-                  }
-                })()}
+              <pre className="p-3 bg-slate-900 text-slate-100 rounded-xl text-xs font-mono overflow-x-auto max-h-64 select-text border border-slate-800">
+                {selectedParsedDetails
+                  ? typeof selectedParsedDetails === 'object'
+                    ? JSON.stringify(selectedParsedDetails, null, 2)
+                    : String(selectedParsedDetails)
+                  : '{}'}
               </pre>
             </div>
 
@@ -603,4 +761,3 @@ export function AuditLogs() {
     </div>
   )
 }
-

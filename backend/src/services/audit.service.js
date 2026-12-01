@@ -84,7 +84,7 @@ export async function listAuditLogs({
     ]
   }
 
-  const [total, items, actionsList] = await Promise.all([
+  const [total, items, actionsList, entitiesList, authEvents, returnsEvents, salesEvents] = await Promise.all([
     prisma.auditLog.count({ where }),
     prisma.auditLog.findMany({
       where,
@@ -106,6 +106,28 @@ export async function listAuditLogs({
       select: { action: true },
       distinct: ['action'],
     }),
+    prisma.auditLog.findMany({
+      select: { entity: true },
+      distinct: ['entity'],
+    }),
+    prisma.auditLog.count({
+      where: {
+        ...where,
+        action: { in: ['LOGIN_SUCCESS', 'LOGIN_FAILED'] },
+      },
+    }),
+    prisma.auditLog.count({
+      where: {
+        ...where,
+        OR: [{ action: { contains: 'RETURN' } }, { entity: 'Return' }],
+      },
+    }),
+    prisma.auditLog.count({
+      where: {
+        ...where,
+        OR: [{ action: { contains: 'SALE' } }, { entity: 'Sale' }],
+      },
+    }),
   ])
 
   return {
@@ -116,7 +138,14 @@ export async function listAuditLogs({
       total,
       totalPages: Math.ceil(total / take),
     },
-    distinctActions: actionsList.map((a) => a.action),
+    summary: {
+      total,
+      authEvents,
+      returnsEvents,
+      salesEvents,
+    },
+    distinctActions: actionsList.map((a) => a.action).filter(Boolean),
+    distinctEntities: entitiesList.map((e) => e.entity).filter(Boolean),
   }
 }
 

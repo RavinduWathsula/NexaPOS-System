@@ -174,8 +174,6 @@ export const NAVIGATION_GROUPS = [
         name: 'Audit Logs & Security',
         path: '/audit-logs',
         icon: ShieldAlert,
-        badge: 'Secure',
-        badgeColor: 'bg-indigo-600',
         allowedRoles: ['SUPER_ADMIN', 'MANAGER'],
       },
       {
