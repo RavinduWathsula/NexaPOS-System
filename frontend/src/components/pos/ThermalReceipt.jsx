@@ -137,8 +137,8 @@ export function ThermalReceipt({ sale, onClose }) {
     let msg = `🌟 *NexaPOS Mobile & Electronics*\n`
     msg += `📞 Official Hotline: ${companyHotline}\n`
     msg += `--------------------------------\n`
-    msg += `Dear ${customerName},\n`
-    msg += `Thank you for your purchase at NexaPOS!\n\n`
+    msg += `Hi ${customerName},\n`
+    msg += `Thank you for shopping with NexaPOS! Your payment has been received.\n\n`
     msg += `🧾 *Invoice:* #${invNumber}\n`
     msg += `📅 *Date:* ${dateStr} ${timeStr}\n`
     if (itemsSummary) {
@@ -150,7 +150,12 @@ export function ThermalReceipt({ sale, onClose }) {
       if (tradeIn.imei1) msg += `   • IMEI: ${tradeIn.imei1} | Grade: ${tradeIn.conditionGrade || 'Standard'}\n`
       msg += `   • Trade-In Credit: -${formatLKR(tradeInCredit, false)}\n`
     }
-    msg += `💳 *Total Amount:* ${formatLKR(sale.totalAmount, false)} [${sale.payments?.map((p) => p.method).join(', ') || 'CASH'} - PAID]\n`
+    msg += `💳 *Total:* ${formatLKR(total, false)}\n`
+    msg += `✅ *Paid:* ${formatLKR(paid, false)}\n`
+    if (remaining > 0) {
+      msg += `Balance Due: ${formatLKR(remaining, false)}\n`
+    }
+    msg += `Payment Method: ${sale.payments?.map((p) => p.method).join(', ') || 'CASH'}\n`
     if (warranties) {
       msg += `🛡️ *Warranty Registration:* ${warranties}\n`
     }
@@ -158,8 +163,8 @@ export function ThermalReceipt({ sale, onClose }) {
       msg += `🆔 *Customer NIC:* ${customerNic}\n`
     }
     msg += `--------------------------------\n`
-    msg += `Please retain this digital receipt for all manufacturer warranty claims.\n`
-    msg += `Support & Inquiries: ${companyHotline}`
+    msg += `Please keep this receipt for your warranty. We hope you enjoy your purchase!\n`
+    msg += `For support, reply here or call ${companyHotline}.`
     return msg
   }
 
@@ -183,6 +188,17 @@ export function ThermalReceipt({ sale, onClose }) {
     const msg = generateBillMessage()
     const url = `sms:${customerPhone}?body=${encodeURIComponent(msg)}`
     window.location.href = url
+  }
+
+  const handleOpenWhatsApp = () => {
+    const whatsappPhone = getCleanSriLankanDigits(customerPhone)
+    if (!whatsappPhone || whatsappPhone.length < 7) {
+      setSmsError('Please enter a valid customer mobile number for WhatsApp.')
+      return
+    }
+    setSmsError('')
+    const url = `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(generateBillMessage())}`
+    window.open(url, '_blank', 'noopener,noreferrer')
   }
 
   const handleDispatchSystemSMS = async () => {
@@ -492,6 +508,16 @@ export function ThermalReceipt({ sale, onClose }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleOpenWhatsApp}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs flex items-center gap-1.5 transition-all"
+              title="Open WhatsApp with the receipt ready to send"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>WhatsApp Receipt</span>
+            </button>
+
             {/* 1. Send Normal SMS to Mobile */}
             <button
               type="button"
