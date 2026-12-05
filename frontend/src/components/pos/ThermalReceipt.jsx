@@ -93,20 +93,15 @@ export function ThermalReceipt({ sale, onClose }) {
   const customerPhone = recipientPhone || sale.customer?.phone || ''
   const customerNic = sale.customer?.nic || ''
 
-  // Format clean Sri Lankan digits for WhatsApp (e.g. 0713857835 -> 94713857835)
+  // WhatsApp requires an international number without a leading +.
   const getCleanSriLankanDigits = (phone) => {
     if (!phone) return ''
-    let d = String(phone).replace(/[^0-9]/g, '')
-    if (d.startsWith('0') && d.length === 10) {
-      return '94' + d.slice(1)
-    }
-    if (d.startsWith('94') && d.length === 11) {
-      return d
-    }
-    if (d.length === 9 && d.startsWith('7')) {
-      return '94' + d
-    }
-    return d
+    const digits = String(phone).replace(/\D/g, '')
+    if (digits.startsWith('0094')) return digits.slice(2)
+    if (digits.startsWith('0') && digits.length === 10) return `94${digits.slice(1)}`
+    if (digits.startsWith('94') && digits.length === 11) return digits
+    if (digits.length === 9 && digits.startsWith('7')) return `94${digits}`
+    return digits
   }
 
   // Build the message text
@@ -130,42 +125,34 @@ export function ThermalReceipt({ sale, onClose }) {
       })
       .join('\n')
 
+    const payments = (sale.payments || [])
+      .map((payment) => `${payment.method || 'Payment'}: ${formatLKR(payment.amount, false)}`)
+      .join('\n')
     const warranties = (sale.warranties || [])
-      .map((w) => `${w.warrantyCode} (Valid: ${new Date(w.endDate).toLocaleDateString('en-GB')})`)
+      .map((w) => `${w.warrantyCode}${w.endDate ? ` (valid until ${new Date(w.endDate).toLocaleDateString('en-GB')})` : ''}`)
       .join(', ')
 
-    let msg = `🌟 *NexaPOS Mobile & Electronics*\n`
-    msg += `📞 Official Hotline: ${companyHotline}\n`
-    msg += `--------------------------------\n`
-    msg += `Hi ${customerName},\n`
-    msg += `Thank you for shopping with NexaPOS! Your payment has been received.\n\n`
-    msg += `🧾 *Invoice:* #${invNumber}\n`
-    msg += `📅 *Date:* ${dateStr} ${timeStr}\n`
-    if (itemsSummary) {
-      msg += `📦 *Purchased Items:*\n${itemsSummary}\n`
-    }
-    if (tradeIn) {
-      msg += `🔄 *Trade-In Device (Exchange Credit):*\n`
-      msg += `   • ${tradeIn.brand || ''} ${tradeIn.modelName || ''} (${tradeIn.storage || ''} ${tradeIn.color || ''})\n`
-      if (tradeIn.imei1) msg += `   • IMEI: ${tradeIn.imei1} | Grade: ${tradeIn.conditionGrade || 'Standard'}\n`
-      msg += `   • Trade-In Credit: -${formatLKR(tradeInCredit, false)}\n`
-    }
-    msg += `💳 *Total:* ${formatLKR(total, false)}\n`
-    msg += `✅ *Paid:* ${formatLKR(paid, false)}\n`
-    if (remaining > 0) {
-      msg += `Balance Due: ${formatLKR(remaining, false)}\n`
-    }
-    msg += `Payment Method: ${sale.payments?.map((p) => p.method).join(', ') || 'CASH'}\n`
-    if (warranties) {
-      msg += `🛡️ *Warranty Registration:* ${warranties}\n`
-    }
-    if (customerNic) {
-      msg += `🆔 *Customer NIC:* ${customerNic}\n`
-    }
-    msg += `--------------------------------\n`
-    msg += `Please keep this receipt for your warranty. We hope you enjoy your purchase!\n`
-    msg += `For support, reply here or call ${companyHotline}.`
-    return msg
+    const lines = [
+      '*NexaPOS Mobile & Electronics*',
+      `Hi ${customerName}, thank you for your purchase.`,
+      '',
+      '*Payment receipt*',
+      `Invoice: #${invNumber}`,
+      `Date: ${dateStr}${timeStr ? `, ${timeStr}` : ''}`,
+      ...(itemsSummary ? ['', '*Items*', itemsSummary] : []),
+      ...(tradeIn ? ['', `Trade-in: ${[tradeIn.brand, tradeIn.modelName, tradeIn.storage, tradeIn.color].filter(Boolean).join(' ')}`, `Trade-in credit: -${formatLKR(tradeInCredit, false)}`] : []),
+      '',
+      `*Total: ${formatLKR(total, false)}*`,
+      `Paid: ${formatLKR(paid, false)}`,
+      ...(remaining > 0 ? [`Balance due: ${formatLKR(remaining, false)}`] : ['Payment status: Paid in full']),
+      ...(payments ? ['', '*Payment method*', payments] : []),
+      ...(warranties ? ['', `Warranty: ${warranties}`] : []),
+      '',
+      'Please keep this message as your payment receipt.',
+      `For help, reply here or call ${companyHotline}.`,
+      'Thank you for choosing NexaPOS!',
+    ]
+    return lines.join('\n')
   }
 
   const handleCopyMessage = async () => {
@@ -192,7 +179,7 @@ export function ThermalReceipt({ sale, onClose }) {
 
   const handleOpenWhatsApp = () => {
     const whatsappPhone = getCleanSriLankanDigits(customerPhone)
-    if (!whatsappPhone || whatsappPhone.length < 7) {
+    if (!whatsappPhone || whatsappPhone.length < 10 || whatsappPhone.length > 15) {
       setSmsError('Please enter a valid customer mobile number for WhatsApp.')
       return
     }
